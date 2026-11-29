@@ -18,6 +18,7 @@ typedef enum  {
     UNKNOWN = 0x00,
 
     WHO_AM_I = 0x01,
+    GET_VERSION = 0x02,
     
     SET_FILENAME = 0x03,
     GET_FILENAME = 0x04,

@@ -35,6 +35,7 @@ Here's a table summarizing the commands available via I2C, their description, pa
 | Name            | 8-bits value | parameters      | Result    | Description                                                                                                                                                                                                                                                           |
 | --------------- | ------------ | --------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Who Am I        | 0x01         | _NONE_          | 1 byte    | Get the device ID (0x4C)                                                                                                                                                                                                                                              |
+| Get version     | 0x02         | _NONE_          | 12 bytes  | Get the firmware release: `'S','T','M','1'`, then the release number and the release date `YYYYMMDD`, both uint32 little-endian (same payload as the USB vendor command 0x9F). A local build reports 0 and 0. Only send it when bit 0 of the Status Register is set. |
 | Set filename    | 0x03         | 11 bytes        | _NONE_    | Defines the file name, using the 8.3 naming standard ([https://en.wikipedia.org/wiki/8.3_filename](https://en.wikipedia.org/wiki/8.3_filename)). If the file name (or extension) is less than 8 characters (respectively, 3 characters), use spaces to fill (`0x20`). |
 | Get filename    | 0x04         | _NONE_          | 11 bytes  | Get the file name.                                                                                                                                                                                                                                                    |
 | Clear Flash     | 0x10         | _NONE_          | _NONE_    | Erase file content.                                                                                                                                                                                                                                                   |
@@ -51,14 +52,14 @@ Here's a table summarizing the commands available via I2C, their description, pa
 The Status Register provides information on the status of the device.
 | Bit | Name       | Description                                                                                                                                                   |
 | --- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0   | _RESERVED_ |                                                                                                                                                               |
+| 0   | VERSION    | Always 1: this firmware answers “Get version” (0x02). Older firmwares leave it at 0 and ignore 0x02, so check this bit (with BUSY at 0) before sending 0x02. |
 | 1   | _RESERVED_ |                                                                                                                                                               |
 | 2   | _RESERVED_ |                                                                                                                                                               |
 | 3   | _RESERVED_ |                                                                                                                                                               |
 | 4   | _RESERVED_ |                                                                                                                                                               |
 | 5   | _RESERVED_ |                                                                                                                                                               |
 | 6   | _RESERVED_ |                                                                                                                                                               |
-| 7   | BUSY       | This bit is set to 1 when the device is processing a task. No commands will be processed except “Who Am I”, “Read Status Register” and “Read Error Register”. |
+| 7   | BUSY       | This bit is set to 1 when the device is processing a task. No commands will be processed except “Who Am I”, “Get version”, “Read Status Register” and “Read Error Register”. |
 
 ### Error Register
 The error register provides information on errors encountered by the device.
@@ -152,6 +153,14 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
         case WHO_AM_I:{
             uint8_t id = 0x4C;
             steami_i2c_set_tx_data(&id, 1);
+            break;
+        }
+
+        // Same 12 bytes as the USB vendor command 0x9F. Answered even when
+        // busy, like WHO_AM_I, so the master never waits for its data.
+        case GET_VERSION:{
+            uint8_t version[12];
+            steami_i2c_set_tx_data(version, board_vendor_version(version));
             break;
         }
 
@@ -255,7 +264,9 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
         }
 
         case STATUS:{
-            uint8_t status = 0x00;
+            // Bit 0 (VERSION) is always set: it tells the master that this
+            // firmware answers GET_VERSION. Older firmwares leave it at 0.
+            uint8_t status = 0x01;
 
             if( is_busy() ){
                 status |= 0x80;

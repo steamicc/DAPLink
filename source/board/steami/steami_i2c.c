@@ -30,6 +30,7 @@ static bool is_command_valid(uint8_t cmd){
     switch (cmd)
     {
         case WHO_AM_I:
+        case GET_VERSION:
         case CLEAR_FLASH:
         case SET_FILENAME:
         case GET_FILENAME:
@@ -51,6 +52,9 @@ static uint16_t get_argument_byte_number(uint8_t cmd){
     switch (cmd)
     {
         case WHO_AM_I:
+            return 0;
+
+        case GET_VERSION:
             return 0;
 
         case CLEAR_FLASH:
