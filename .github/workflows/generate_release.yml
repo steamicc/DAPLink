@@ -126,6 +126,9 @@ jobs:
         prerelease: false
         make_latest: true
         files: ${{ steps.cibles.outputs.fichiers }}
+        # A missing asset must fail the release: the suivre-daplink robots wait
+        # for stm32f103xb_steami32_if_crc.bin and would never see it otherwise.
+        fail_on_unmatched_files: true
         
     - name: Jeton pour les robots en aval
       id: jeton_aval
