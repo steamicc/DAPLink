@@ -8,7 +8,8 @@ on:
     branches: [ release_letssteam ]
     # Release only when a push can change the firmware. When in doubt, release.
     # Workflow/CI changes never release. After changing the gcc version or the
-    # target list in this workflow, start a release by hand (Actions >
+    # target list in .github/steami-build.json (shared with build-pr.yml; kept
+    # out of these paths on purpose), start a release by hand (Actions >
     # Generate Release > Run workflow): workflow_dispatch still works, but
     # only from release_letssteam. Run from any other branch or a tag, the
     # first step fails and nothing is released.
@@ -31,9 +32,6 @@ jobs:
   build:
 
     runs-on: ubuntu-22.04
-    strategy:
-      matrix:
-        gcc: ['10.3-2021.10']
 
     steps:
     # A manual run from another branch would publish unreviewed firmware as
@@ -53,10 +51,38 @@ jobs:
       with:
         python-version: "3.10"
 
+    # The toolchain version and the target list are read from .github/steami-build.json,
+    # the single source of truth shared with build-pr.yml.
+    - name: Read the release targets
+      id: cibles
+      run: |
+        config=.github/steami-build.json
+        gcc=$(jq -er '.gcc | select(type == "string" and test("^[0-9][0-9A-Za-z._-]*$"))' "$config") \
+          || { echo "::error::No gcc version found in $config"; exit 1; }
+        cibles=$(jq -er '.targets | select(type == "array" and length > 0 and all(.[]; type == "string" and test("^[a-z0-9_]+$"))) | .[]' "$config") \
+          || { echo "::error::No target found in $config"; exit 1; }
+        echo "gcc=$gcc" >> "$GITHUB_OUTPUT"
+        {
+          echo "cibles<<EOF"
+          echo "$cibles"
+          echo "EOF"
+          # Three assets per target, in the order of the target list.
+          echo "fichiers<<EOF"
+          for cible in $cibles; do
+            for suffixe in .bin _crc.bin _crc.txt; do
+              echo "projectfiles/make_gcc_arm/$cible/build/$cible$suffixe"
+            done
+          done
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+        echo "gcc: $gcc"
+        echo "targets:"
+        echo "$cibles"
+
     - name: Install Arm GNU Toolchain (arm-none-eabi-gcc)
       uses: carlosperate/arm-none-eabi-gcc-action@v1
       with:
-        release: ${{ matrix.gcc }}
+        release: ${{ steps.cibles.outputs.gcc }}
 
     - name: Install dependencies
       run: |
@@ -82,22 +108,15 @@ jobs:
         grep -qx "#define STEAMI_RELEASE_DATE ${RELEASE_DATE}u" "$f"
         git diff --quiet --exit-code
 
-    - name: Compile stm32f103xb_bl
+    - name: Compile the release targets
+      env:
+        CIBLES: ${{ steps.cibles.outputs.cibles }}
       run: |
-        python tools/progen_compile.py -t make_gcc_arm --clean --parallel stm32f103xb_bl
-        
-    - name: Compile stm32f103xb_stm32wb55rg_if
-      run: |
-        python tools/progen_compile.py -t make_gcc_arm --clean --parallel stm32f103xb_stm32wb55rg_if
-        
-    - name: Compile stm32f103xb_stm32l475vg_if
-      run: |
-        python tools/progen_compile.py -t make_gcc_arm --clean --parallel stm32f103xb_stm32l475vg_if
-        
-    - name: Compile stm32f103xb_steami32_if
-      run: |
-        python tools/progen_compile.py -t make_gcc_arm --clean --parallel stm32f103xb_steami32_if
-        
+        for cible in $CIBLES; do
+          echo "::group::$cible"
+          python tools/progen_compile.py -t make_gcc_arm --clean --parallel "$cible"
+          echo "::endgroup::"
+        done
 
     - name: Generate Release
       uses: softprops/action-gh-release@v2
@@ -106,19 +125,7 @@ jobs:
         tag_name: ${{ env.RELEASE_NAME }}
         prerelease: false
         make_latest: true
-        files: |
-          projectfiles/make_gcc_arm/stm32f103xb_bl/build/stm32f103xb_bl.bin
-          projectfiles/make_gcc_arm/stm32f103xb_bl/build/stm32f103xb_bl_crc.bin
-          projectfiles/make_gcc_arm/stm32f103xb_bl/build/stm32f103xb_bl_crc.txt
-          projectfiles/make_gcc_arm/stm32f103xb_stm32wb55rg_if/build/stm32f103xb_stm32wb55rg_if.bin
-          projectfiles/make_gcc_arm/stm32f103xb_stm32wb55rg_if/build/stm32f103xb_stm32wb55rg_if_crc.bin
-          projectfiles/make_gcc_arm/stm32f103xb_stm32wb55rg_if/build/stm32f103xb_stm32wb55rg_if_crc.txt
-          projectfiles/make_gcc_arm/stm32f103xb_stm32l475vg_if/build/stm32f103xb_stm32l475vg_if.bin
-          projectfiles/make_gcc_arm/stm32f103xb_stm32l475vg_if/build/stm32f103xb_stm32l475vg_if_crc.bin
-          projectfiles/make_gcc_arm/stm32f103xb_stm32l475vg_if/build/stm32f103xb_stm32l475vg_if_crc.txt
-          projectfiles/make_gcc_arm/stm32f103xb_steami32_if/build/stm32f103xb_steami32_if.bin
-          projectfiles/make_gcc_arm/stm32f103xb_steami32_if/build/stm32f103xb_steami32_if_crc.bin
-          projectfiles/make_gcc_arm/stm32f103xb_steami32_if/build/stm32f103xb_steami32_if_crc.txt
+        files: ${{ steps.cibles.outputs.fichiers }}
         
     - name: Jeton pour les robots en aval
       id: jeton_aval
