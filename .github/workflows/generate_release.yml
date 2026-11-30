@@ -45,11 +45,11 @@ jobs:
           exit 1
         fi
 
-    - uses: actions/checkout@0717577d45739eb3c851188b29f50ed6c0b2194e # v2.8.0
-    - name: Set up Python 3.10
-      uses: actions/setup-python@e9aba2c848f5ebd159c070c61ea2c4e2b122355e # v2.3.4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Set up Python 3.13
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
-        python-version: "3.10.22"
+        python-version: "3.13.18"
 
     # The toolchain version and the target list are read from .github/steami-build.json,
     # the single source of truth shared with build-pr.yml.
@@ -119,7 +119,7 @@ jobs:
         done
 
     - name: Generate Release
-      uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
       with:
         name: ${{ env.RELEASE_NAME }}
         tag_name: ${{ env.RELEASE_NAME }}
@@ -133,7 +133,7 @@ jobs:
     - name: Jeton pour les robots en aval
       id: jeton_aval
       continue-on-error: true   # without a token, warn and let the bots' crons take over
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.RELEASE_APP_ID }}
         private-key: ${{ secrets.RELEASE_APP_SECRET }}
