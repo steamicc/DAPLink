@@ -29,16 +29,16 @@ jobs:
       with:
         python-version: "3.10"
 
-    # The toolchain version and the target list are read from generate_release.yml,
-    # the single source of truth, so that both workflows never diverge.
+    # The toolchain version and the target list are read from .github/steami-build.json,
+    # the single source of truth shared with generate_release.yml.
     - name: Read the release targets
       id: cibles
       run: |
-        gcc=$(grep -oE "gcc: \['[^']+'\]" .github/workflows/generate_release.yml | grep -oE "[0-9][^']*" || true)
-        [ -n "$gcc" ] || { echo "::error::No gcc version found in generate_release.yml"; exit 1; }
-        cibles=$(grep -oE 'progen_compile\.py -t make_gcc_arm --clean --parallel [a-z0-9_]+' \
-                   .github/workflows/generate_release.yml | awk '{print $NF}' || true)
-        [ -n "$cibles" ] || { echo "::error::No target found in generate_release.yml"; exit 1; }
+        config=.github/steami-build.json
+        gcc=$(jq -er '.gcc | select(type == "string" and test("^[0-9][0-9A-Za-z._-]*$"))' "$config") \
+          || { echo "::error::No gcc version found in $config"; exit 1; }
+        cibles=$(jq -er '.targets | select(type == "array" and length > 0 and all(.[]; type == "string" and test("^[a-z0-9_]+$"))) | .[]' "$config") \
+          || { echo "::error::No target found in $config"; exit 1; }
         echo "gcc=$gcc" >> "$GITHUB_OUTPUT"
         {
           echo "cibles<<EOF"

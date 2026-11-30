@@ -1,0 +1,9 @@
+{
+  "gcc": "10.3-2021.10",
+  "targets": [
+    "stm32f103xb_bl",
+    "stm32f103xb_stm32wb55rg_if",
+    "stm32f103xb_stm32l475vg_if",
+    "stm32f103xb_steami32_if"
+  ]
+}
