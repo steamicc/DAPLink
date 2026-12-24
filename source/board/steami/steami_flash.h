@@ -32,7 +32,7 @@ bool steami_flash_init();
 void steami_flash_create_file();
 
 /**
- * @brief Erase file content
+ * @brief Erase file content, from the end to the start
  * 
  */
 void steami_flash_erase();
