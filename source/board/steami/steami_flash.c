@@ -128,23 +128,37 @@ void steami_flash_get_filename(char* filename){
 }
 
 uint32_t steami_flash_get_size(){
-    // return 8;
+    // The file is contiguous and ends at the first erased byte (0xFF): a binary
+    // search takes about 1 ms whatever the size. Reading the file from its start
+    // took about 2.7 ms per page, long enough for the I2C master to give up.
+    uint8_t byte = 0xFF;
 
-    uint8_t data[STEAMI_FLASH_MAX_DATA_SIZE];
-    memset(data, 0xFF, STEAMI_FLASH_MAX_DATA_SIZE);
+    // First byte erased: empty file, even if an interrupted erase left data after it.
+    w25q64_read_data(&byte, STEAMI_FLASH_FILE_ADDR, 1);
 
-    for( uint32_t offset = 0; offset < STEAMI_FLASH_FILE_SIZE; offset += STEAMI_FLASH_MAX_DATA_SIZE ){
-        w25q64_read_data(data, STEAMI_FLASH_FILE_ADDR + offset, STEAMI_FLASH_MAX_DATA_SIZE);
-
-        for(uint16_t i = 0; i < STEAMI_FLASH_MAX_DATA_SIZE; ++i){
-            if( data[i] == 0xFF ){
-                return STEAMI_FLASH_FILE_ADDR + offset + i;
-            }
-        }
-        
+    if( byte == 0xFF ){
+        return 0;
     }
 
-    return STEAMI_FLASH_FILE_SIZE;
+    uint32_t low = 1;
+    uint32_t high = STEAMI_FLASH_FILE_SIZE;
+
+    while( low < high ){
+        uint32_t middle = low + (high - low) / 2;
+
+        // A failed read leaves 0xFF and counts as an erased byte.
+        byte = 0xFF;
+        w25q64_read_data(&byte, STEAMI_FLASH_FILE_ADDR + middle, 1);
+
+        if( byte == 0xFF ){
+            high = middle;
+        }
+        else{
+            low = middle + 1;
+        }
+    }
+
+    return low;
 }
 
 void steami_flash_get_filename_mount(char* filename){

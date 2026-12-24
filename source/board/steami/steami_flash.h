@@ -70,6 +70,8 @@ void steami_flash_get_filename_mount(char* filename);
 /**
  * @brief Get file size in flash
  * 
+ * Binary search of the first erased byte: the file must be contiguous and must not contain any 0xFF byte.
+ * 
  * @return uint32_t
  */
 uint32_t steami_flash_get_size();

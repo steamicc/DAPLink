@@ -13,6 +13,14 @@
 
 #define I2C_STEAMI_MASTER_READ_TIMEOUT_MS 500
 
+// Watchdog of an abandoned transfer: number of consecutive calls of
+// steami_i2c_process() (one every 30 ms) before the I2C is reset, about 500 ms.
+#define I2C_STEAMI_STUCK_CALLS 17
+
+// Consecutive reads of SCL at 0 (more than 100 us) that tell a held clock from
+// the low level of a normal clock pulse.
+#define I2C_STEAMI_SCL_LOW_READS 1000
+
 
 typedef enum  {
     UNKNOWN = 0x00,

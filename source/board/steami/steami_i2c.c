@@ -25,6 +25,8 @@ static uint16_t rx_i2c_len_argument = 0;
 static uint8_t tx_i2c_data[STEAMI_I2C_TX_BUFFER_SIZE] = {0};
 static uint16_t tx_i2c_len_data = 0;
 
+static uint8_t stuck_calls = 0;
+
 
 static bool is_command_valid(uint8_t cmd){
     switch (cmd)
@@ -90,6 +92,36 @@ static uint16_t get_argument_byte_number(uint8_t cmd){
         default:
             return 0;
     }
+}
+
+static bool is_scl_held_low(){
+    for(uint16_t i = 0; i < I2C_STEAMI_SCL_LOW_READS; i++){
+        if( HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_10) == GPIO_PIN_SET ){
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// A master that gives up in the middle of a read sends neither NACK nor STOP:
+// the HAL then stays in BUSY_TX, no longer listens, and can hold SCL low.
+// Calls are counted instead of milliseconds: a long flash erase between two
+// calls must not count as a stuck bus.
+static bool is_transfer_stuck(){
+    if( is_master_wait_data || (HAL_I2C_GetState(&hi2c2) != HAL_I2C_STATE_BUSY_TX && !is_scl_held_low()) ){
+        stuck_calls = 0;
+        return false;
+    }
+
+    stuck_calls++;
+
+    if( stuck_calls < I2C_STEAMI_STUCK_CALLS ){
+        return false;
+    }
+
+    stuck_calls = 0;
+    return true;
 }
 
 static void execute_command(){
@@ -285,6 +317,13 @@ void steami_i2c_set_tx_data(uint8_t* data, uint16_t len){
 
 void steami_i2c_process(){
     if( is_listen_I2C && READ_BIT(hi2c2.Instance->CR1, I2C_CR1_PE) == 0){
+        steami_i2c_init();
+        return;
+    }
+
+    if( is_listen_I2C && is_transfer_stuck() ){
+        steami_uart_write_string("[I2C] Transfer stuck, re-init I2C...\n");
+        steami_i2c_deinit();
         steami_i2c_init();
         return;
     }
