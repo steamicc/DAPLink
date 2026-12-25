@@ -132,8 +132,26 @@ static void execute_command(){
     }
 }
 
+// Once its last byte is sent, the HAL no longer writes DR. If the master reads
+// on, BTF stays set: SCL is held low and this interrupt restarts forever, so
+// the main task never runs again. Send 0xFF until the master sends its NACK.
+// SR2 is only read with BTF set and ADDR clear: reading it clears ADDR.
+static void send_padding(){
+    if( (hi2c2.Instance->SR1 & (I2C_SR1_BTF | I2C_SR1_ADDR)) == I2C_SR1_BTF
+        && READ_BIT(hi2c2.Instance->SR2, I2C_SR2_TRA) ){
+        hi2c2.Instance->DR = 0xFF;
+    }
+}
+
 void I2C2_EV_IRQHandler(void){
+    // Read before the HAL call, which may write the last byte itself.
+    bool is_all_sent = (hi2c2.XferCount == 0);
+
     HAL_I2C_EV_IRQHandler(&hi2c2);
+
+    if( is_all_sent ){
+        send_padding();
+    }
 }
 
 void I2C2_ER_IRQHandler(void){
@@ -330,6 +348,8 @@ void steami_i2c_process(){
 
     if( is_master_wait_data && (HAL_GetTick() - time_master_ask_data) >= I2C_STEAMI_MASTER_READ_TIMEOUT_MS){
 
+        // One byte, and send_padding() sends the next ones: it also releases SCL
+        // and keeps listening if the master is already gone.
         tx_i2c_data[0] = 0xFF;
         HAL_I2C_Slave_Seq_Transmit_IT(&hi2c2, tx_i2c_data, 1, I2C_LAST_FRAME);
 
