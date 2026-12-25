@@ -32,7 +32,7 @@ bool steami_flash_init();
 void steami_flash_create_file();
 
 /**
- * @brief Erase file content
+ * @brief Erase file content, from the end to the start
  * 
  */
 void steami_flash_erase();
@@ -69,6 +69,8 @@ void steami_flash_get_filename_mount(char* filename);
 
 /**
  * @brief Get file size in flash
+ * 
+ * Binary search of the first erased byte: the file must be contiguous and must not contain any 0xFF byte.
  * 
  * @return uint32_t
  */

@@ -59,30 +59,28 @@ void steami_flash_create_file(){
 void steami_flash_erase(){
     steami_led_turn_on_blue();
     uint32_t size = steami_flash_get_size();
-    uint32_t offset = 0;
 
-    while( size > 0 ){
+    // End of the last 4K sector used by the file.
+    uint32_t end = (size + STEAMI_FLASH_4K - 1) / STEAMI_FLASH_4K * STEAMI_FLASH_4K;
+
+    // Erase from the end: if the power is cut, a shorter but contiguous file is
+    // left, and the next erase finds all of it.
+    while( end > 0 ){
         wait_w25q64_busy();
         w25q64_write_enable();
         wait_w25q64_busy();
- 
-        if( size >= STEAMI_FLASH_64K ){
-            w25q64_block_64k_erase(STEAMI_FLASH_FILE_ADDR + offset);
 
-            offset += STEAMI_FLASH_64K;
-            size -= STEAMI_FLASH_64K;
+        if( end % STEAMI_FLASH_64K == 0 ){
+            end -= STEAMI_FLASH_64K;
+            w25q64_block_64k_erase(STEAMI_FLASH_FILE_ADDR + end);
         }
-        else if (size >= STEAMI_FLASH_32K ){
-            w25q64_block_32k_erase(STEAMI_FLASH_FILE_ADDR + offset);
-
-            offset += STEAMI_FLASH_32K;
-            size -= STEAMI_FLASH_32K;
+        else if( end % STEAMI_FLASH_32K == 0 ){
+            end -= STEAMI_FLASH_32K;
+            w25q64_block_32k_erase(STEAMI_FLASH_FILE_ADDR + end);
         }
         else{
-            w25q64_sector_erase(STEAMI_FLASH_FILE_ADDR + offset);
-            
-            offset += STEAMI_FLASH_4K;
-            size -= (size >= STEAMI_FLASH_4K) ? STEAMI_FLASH_4K : size;
+            end -= STEAMI_FLASH_4K;
+            w25q64_sector_erase(STEAMI_FLASH_FILE_ADDR + end);
         }
     }
 
@@ -127,24 +125,46 @@ void steami_flash_get_filename(char* filename){
     w25q64_read_data(filename, STEAMI_FLASH_NAME_ADDR, STEAMI_FLASH_NAME_SIZE);
 }
 
+static bool is_file_byte_erased(uint32_t offset){
+    // A failed read leaves 0xFF and counts as an erased byte.
+    uint8_t byte = 0xFF;
+    w25q64_read_data(&byte, STEAMI_FLASH_FILE_ADDR + offset, 1);
+
+    return byte == 0xFF;
+}
+
 uint32_t steami_flash_get_size(){
-    // return 8;
+    // The file is contiguous and ends at the first erased byte (0xFF): a binary
+    // search takes a few ms at most whatever the size. Reading the file from its
+    // start took about 2.7 ms per page, long enough for the I2C master to give up.
+    uint32_t low = 0;
+    uint32_t high = 0;
 
-    uint8_t data[STEAMI_FLASH_MAX_DATA_SIZE];
-    memset(data, 0xFF, STEAMI_FLASH_MAX_DATA_SIZE);
-
-    for( uint32_t offset = 0; offset < STEAMI_FLASH_FILE_SIZE; offset += STEAMI_FLASH_MAX_DATA_SIZE ){
-        w25q64_read_data(data, STEAMI_FLASH_FILE_ADDR + offset, STEAMI_FLASH_MAX_DATA_SIZE);
-
-        for(uint16_t i = 0; i < STEAMI_FLASH_MAX_DATA_SIZE; ++i){
-            if( data[i] == 0xFF ){
-                return STEAMI_FLASH_FILE_ADDR + offset + i;
-            }
-        }
-        
+    // Look for an erased byte from the start (0, 1, 3, 7... 4095, 8191...) rather
+    // than from the middle of the flash: an erase interrupted with an older
+    // firmware may have left data further on. Probing 4095 and 8191, the last bytes
+    // of their sectors, keeps a new file that fits in the erased part right.
+    while( high < STEAMI_FLASH_FILE_SIZE && !is_file_byte_erased(high) ){
+        low = high + 1;
+        high = 2 * high + 1;
     }
 
-    return STEAMI_FLASH_FILE_SIZE;
+    if( high > STEAMI_FLASH_FILE_SIZE ){
+        high = STEAMI_FLASH_FILE_SIZE;
+    }
+
+    while( low < high ){
+        uint32_t middle = low + (high - low) / 2;
+
+        if( is_file_byte_erased(middle) ){
+            high = middle;
+        }
+        else{
+            low = middle + 1;
+        }
+    }
+
+    return low;
 }
 
 void steami_flash_get_filename_mount(char* filename){
