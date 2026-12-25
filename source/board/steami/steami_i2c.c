@@ -27,6 +27,9 @@ static uint16_t tx_i2c_len_data = 0;
 
 static uint8_t stuck_calls = 0;
 
+// Set by the HAL callbacks of an address or a STOP.
+static bool is_event_handled = false;
+
 
 static bool is_command_valid(uint8_t cmd){
     switch (cmd)
@@ -132,25 +135,36 @@ static void execute_command(){
     }
 }
 
-// Once its last byte is sent, the HAL no longer writes DR. If the master reads
-// on, BTF stays set: SCL is held low and this interrupt restarts forever, so
-// the main task never runs again. Send 0xFF until the master sends its NACK.
-// SR2 is only read with BTF set and ADDR clear: reading it clears ADDR.
-static void send_padding(){
-    if( (hi2c2.Instance->SR1 & (I2C_SR1_BTF | I2C_SR1_ADDR)) == I2C_SR1_BTF
-        && READ_BIT(hi2c2.Instance->SR2, I2C_SR2_TRA) ){
+// Once a transfer is complete, the HAL no longer accesses DR. If the master
+// goes on, BTF stays set: SCL is held low and this interrupt restarts forever,
+// so the main task never runs again. Send 0xFF until the master sends its NACK,
+// or drop the byte received.
+static void release_extra_byte(){
+    if( (hi2c2.Instance->SR1 & (I2C_SR1_BTF | I2C_SR1_ADDR)) != I2C_SR1_BTF ){
+        return;
+    }
+
+    if( READ_BIT(hi2c2.Instance->SR2, I2C_SR2_TRA) ){
         hi2c2.Instance->DR = 0xFF;
+    }
+    else{
+        (void)hi2c2.Instance->DR;
     }
 }
 
 void I2C2_EV_IRQHandler(void){
-    // Read before the HAL call, which may write the last byte itself.
-    bool is_all_sent = (hi2c2.XferCount == 0);
+    // Read before the HAL call, which may transfer the last byte itself.
+    bool is_complete = (hi2c2.XferCount == 0);
 
+    is_event_handled = false;
     HAL_I2C_EV_IRQHandler(&hi2c2);
 
-    if( is_all_sent ){
-        send_padding();
+    // After an address or a STOP, a new ADDR may already be set. Do not read SR1
+    // then: the next HAL call starts by reading SR2, which would clear ADDR
+    // unseen. In the other cases, SCL is held low (or the HAL has disabled the
+    // address acknowledge), so ADDR cannot be set.
+    if( is_complete && !is_event_handled ){
+        release_extra_byte();
     }
 }
 
@@ -188,8 +202,15 @@ void HAL_I2C_MspDeInit(I2C_HandleTypeDef *hi2c){
 
 void HAL_I2C_AddrCallback(I2C_HandleTypeDef *hi2c, uint8_t TransferDirection, uint16_t AddrMatchCode)
 {
+    is_event_handled = true;
+
     if(TransferDirection == I2C_DIRECTION_TRANSMIT)
 	{
+        // An extra byte of the previous write may still be in DR: drop it, or it
+        // is taken as the command. SCL is held low until ADDR is cleared, so no
+        // byte of this write can be there yet.
+        (void)hi2c->Instance->DR;
+
         tx_i2c_len_data = 0;
         rx_i2c_len_argument = 0;
         HAL_I2C_Slave_Seq_Receive_IT(hi2c, &rx_i2c_command, 1, I2C_FIRST_FRAME);
@@ -223,6 +244,7 @@ void HAL_I2C_SlaveTxCpltCallback(I2C_HandleTypeDef *hi2c){
 }
 
 void HAL_I2C_ListenCpltCallback(I2C_HandleTypeDef *hi2c){
+    is_event_handled = true;
 
     if( is_listen_I2C ) HAL_I2C_EnableListen_IT(hi2c);
 }
@@ -357,8 +379,8 @@ void steami_i2c_process(){
 
     if( is_master_wait_data && (HAL_GetTick() - time_master_ask_data) >= I2C_STEAMI_MASTER_READ_TIMEOUT_MS){
 
-        // One byte, and send_padding() sends the next ones: it also releases SCL
-        // and keeps listening if the master is already gone.
+        // One byte, and release_extra_byte() sends the next ones: it also releases
+        // SCL and keeps listening if the master is already gone.
         tx_i2c_data[0] = 0xFF;
         HAL_I2C_Slave_Seq_Transmit_IT(&hi2c2, tx_i2c_data, 1, I2C_LAST_FRAME);
 
