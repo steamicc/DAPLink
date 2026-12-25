@@ -320,6 +320,15 @@ bool steami_i2c_init(){
 
 void steami_i2c_deinit(){
     is_listen_I2C = false;
+
+    // The HAL leaves an unfinished DMA transfer armed. Stop it, or its remaining
+    // bytes could be sent as the start of the next answer: do not rely on
+    // SWRST to clear DMAEN.
+    CLEAR_BIT(hi2c2.Instance->CR2, I2C_CR2_DMAEN);
+    if( hi2c2.hdmatx != NULL ){
+        HAL_DMA_Abort(hi2c2.hdmatx);
+    }
+
     HAL_I2C_DisableListen_IT(&hi2c2);
     HAL_I2C_DeInit(&hi2c2);
 }
