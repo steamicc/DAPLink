@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "cortex_m.h"
 #include "steami_uart.h"
 #include "steami_i2c_dma.h"
 
@@ -24,6 +25,8 @@ static uint16_t rx_i2c_len_argument = 0;
 
 static uint8_t tx_i2c_data[STEAMI_I2C_TX_BUFFER_SIZE] = {0};
 static uint16_t tx_i2c_len_data = 0;
+// Next answer: tx_i2c_data, or the buffer of a task.
+static uint8_t* tx_i2c_source = tx_i2c_data;
 
 static uint8_t stuck_calls = 0;
 
@@ -362,6 +365,18 @@ void steami_i2c_on_receive_command( steami_cmd_callback callback ){
 void steami_i2c_set_tx_data(uint8_t* data, uint16_t len){
     tx_i2c_len_data = (len > STEAMI_I2C_TX_BUFFER_SIZE) ? STEAMI_I2C_TX_BUFFER_SIZE : len;
     memcpy(tx_i2c_data, data, tx_i2c_len_data);
+    tx_i2c_source = tx_i2c_data;
+}
+
+void steami_i2c_set_task_data(uint8_t* data, uint16_t len){
+    // Only a pointer is stored: no copy with the interrupts disabled, and an
+    // answer being sent from tx_i2c_data is not overwritten.
+    cortex_int_state_t state = cortex_int_get_and_disable();
+    if( tx_i2c_len_data == 0 ){
+        tx_i2c_source = data;
+        tx_i2c_len_data = len;
+    }
+    cortex_int_restore(state);
 }
 
 void steami_i2c_process(){
@@ -382,16 +397,22 @@ void steami_i2c_process(){
         // One byte, and release_extra_byte() sends the next ones: it also releases
         // SCL and keeps listening if the master is already gone.
         tx_i2c_data[0] = 0xFF;
-        HAL_I2C_Slave_Seq_Transmit_IT(&hi2c2, tx_i2c_data, 1, I2C_LAST_FRAME);
-
         is_master_wait_data = false;
         tx_i2c_len_data = 0;
+        HAL_I2C_Slave_Seq_Transmit_IT(&hi2c2, tx_i2c_data, 1, I2C_LAST_FRAME);
+
         steami_uart_write_string("[I2C] Send data timeout...\n");
     }
     else if( is_master_wait_data && tx_i2c_len_data > 0 ){
 
+        // The master holds here until the transfer starts. Clear the request
+        // before: once it has its answer, it may already send the next one.
+        uint16_t len = tx_i2c_len_data;
+        is_master_wait_data = false;
+        tx_i2c_len_data = 0;
+
         HAL_I2C_DisableListen_IT(&hi2c2);
-        switch( HAL_I2C_Slave_Transmit_DMA(&hi2c2, tx_i2c_data, tx_i2c_len_data) ){
+        switch( HAL_I2C_Slave_Transmit_DMA(&hi2c2, tx_i2c_source, len) ){
             case HAL_OK:
                 // steami_uart_write_string("I2C DMA Success\n");
                 break;
@@ -413,8 +434,5 @@ void steami_i2c_process(){
                 steami_uart_write_string("I2C DMA DEFAULT ??\n");
                 break;
         }
-
-        is_master_wait_data = false;
-        tx_i2c_len_data = 0;
     }
 }

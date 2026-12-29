@@ -67,12 +67,20 @@ void steami_i2c_deinit();
 void steami_i2c_on_receive_command(steami_cmd_callback callback);
 
 /**
- * @brief Set the data to sent to the master on request
+ * @brief Set the data to sent to the master on request. The data is copied. Only call it from the command callback (I2C interrupt).
  * 
  * @param data data array
  * @param len size of data array
  */
 void steami_i2c_set_tx_data(uint8_t* data, uint16_t len);
+
+/**
+ * @brief Set the data prepared by a task, outside the interrupt. If the master has sent another command since, and its answer is still to be sent, that answer is kept and the data is dropped.
+ *
+ * @param data data array. It is not copied: it must not change until the master has read it or has sent another command.
+ * @param len size of data array
+ */
+void steami_i2c_set_task_data(uint8_t* data, uint16_t len);
 
 /**
  * @brief This function need to be call periodically
