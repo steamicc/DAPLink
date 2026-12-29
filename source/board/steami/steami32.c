@@ -39,7 +39,7 @@ Here's a table summarizing the commands available via I2C, their description, pa
 | Set filename    | 0x03         | 11 bytes        | _NONE_    | Defines the file name, using the 8.3 naming standard ([https://en.wikipedia.org/wiki/8.3_filename](https://en.wikipedia.org/wiki/8.3_filename)). If the file name (or extension) is less than 8 characters (respectively, 3 characters), use spaces to fill (`0x20`). |
 | Get filename    | 0x04         | _NONE_          | 11 bytes  | Get the file name.                                                                                                                                                                                                                                                    |
 | Clear Flash     | 0x10         | _NONE_          | _NONE_    | Erase file content.                                                                                                                                                                                                                                                   |
-| Write data      | 0x11         | 1 + 30 bytes    | _NONE_    | Append data to file. The first byte is the number of data to add.                                                                                                                                                                                                     |
+| Write data      | 0x11         | 1 + 30 bytes    | _NONE_    | Append data to file. The first byte is the number of data to add (max 30).                                                                                                                                                                                            |
 | Read sector     | 0x20         | 2 bytes         | 256 bytes | Read a sector (the parameters must be between 0-32768)                                                                                                                                                                                                                |
 | Write config    | 0x30         | 31 bytes        | _NONE_    | Write to internal flash config zone. Bytes 0-1 = offset, byte 2 = data length (max 28), bytes 3-30 = data (zero-padded). Total is always 31 bytes.                                                                                                                   |
 | Read config     | 0x31         | 2 bytes         | 256 bytes | Read 256 bytes from internal flash config zone at the given offset.                                                                                                                                                                                                   |
@@ -66,13 +66,15 @@ The error register provides information on errors encountered by the device.
 | Bit | Name                | Description                                                                             |
 | --- | ------------------- | --------------------------------------------------------------------------------------- |
 | 0   | Bad Parameters      | Parameters sent after command are invalid (For exemple: Too short or too long filename) |
-| 1   | _RESERVED_          |                                                                                         |
-| 2   | _RESERVED_          |                                                                                         |
+| 1   | Bad Filename        | The filename contains invalid characters                                                |
+| 2   | File is Full        | The file has reached its maximum size, and no more data can be added.                   |
 | 3   | _RESERVED_          |                                                                                         |
 | 4   | _RESERVED_          |                                                                                         |
-| 5   | File is Full        | The file has reached its maximum size, and no more data can be added.                   |
-| 6   | Bad Filename        | The filename contains invalid characters                                                |
-| 7   | Last Command Failed | The last command failed                                                                 |
+| 5   | _RESERVED_          |                                                                                         |
+| 6   | _RESERVED_          |                                                                                         |
+| 7   | Last Command Failed | The last command that started a task failed                                             |
+
+Reading the error register clears it. “Last Command Failed” is also cleared by the next command that starts a task; “Who Am I”, “Get version” and “Read Status Register” leave it. Older firmwares clear it at every command: to support them, read the error register before the status register.
 */
 #ifdef CMSIS_DAP_PRODUCT_NAME
 #error "CMSIS_DAP_PRODUCT_NAME already defined"
@@ -138,6 +140,13 @@ static bool is_user_delete_file_flash = false;
 
 static bool is_busy(){ return current_task != TASK_NONE; }
 
+// Start the task of an I2C command: the failure of an earlier one, if the
+// master has not read it, must not be taken for a failure of this one.
+static void start_task(steami_task task){
+    error_status_reset_last_command_fail(&status_error);
+    current_task = task;
+}
+
 static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t rx_len){
     if( rx_len > STEAMI_I2C_RX_BUFFER_SIZE ){
         rx_len = STEAMI_I2C_RX_BUFFER_SIZE;
@@ -170,7 +179,7 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
                 break;
             }
 
-            current_task = TASK_CLEAR_FLASH;
+            start_task(TASK_CLEAR_FLASH);
             break;
 
         case SET_FILENAME: {
@@ -179,7 +188,7 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
                 break;
             }
 
-            current_task = TASK_SET_FILENAME_CLEAR;
+            start_task(TASK_SET_FILENAME_CLEAR);
             memcpy(task_rx, rx, rx_len);
             task_rx_len = rx_len;
             break;
@@ -192,7 +201,7 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
             }
 
             memset(buffer_filename, 0x00, STEAMI_FLASH_NAME_SIZE);
-            current_task = TASK_GET_FILENAME;
+            start_task(TASK_GET_FILENAME);
             break;
 
         case WRITE_DATA:
@@ -201,12 +210,14 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
                 break;
             }
 
-            if(rx_len < 2){
+            // The length comes from the master: it must not go past the
+            // bytes received, nor past task_rx.
+            if(rx_len < 2 || rx[0] > rx_len - 1){
                 error_status_bad_parameter(&status_error);
                 break;
             }
 
-            current_task = TASK_WRITE_DATA_COUNT;
+            start_task(TASK_WRITE_DATA_COUNT);
             task_rx_len = rx[0];
             task_rx_offset = 0;
             memcpy(task_rx, rx + 1, task_rx_len);
@@ -218,7 +229,7 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
                 break;
             }
 
-            current_task = TASK_READ_SECTOR;
+            start_task(TASK_READ_SECTOR);
             memcpy(task_rx, rx, rx_len);
             task_rx_len = rx_len;
             break;
@@ -230,7 +241,7 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
                 break;
             }
 
-            current_task = TASK_READ_CONFIG;
+            start_task(TASK_READ_CONFIG);
             memcpy(task_rx, rx, rx_len);
             task_rx_len = rx_len;
             break;
@@ -247,7 +258,7 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
                 break;
             }
 
-            current_task = TASK_WRITE_CONFIG;
+            start_task(TASK_WRITE_CONFIG);
             memcpy(task_rx, rx, rx_len);
             task_rx_len = rx_len;
             break;
@@ -259,7 +270,7 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
                 break;
             }
 
-            current_task = TASK_CLEAR_CONFIG;
+            start_task(TASK_CLEAR_CONFIG);
             break;
         }
 
@@ -285,8 +296,6 @@ static void on_I2C_receive_command(steami_i2c_command cmd, uint8_t* rx, uint16_t
             error_status_set_last_command_fail(&status_error);
             break;
     }
-
-    error_status_reset_last_command_fail(&status_error);
 }
 
 void process_task()
