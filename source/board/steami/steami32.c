@@ -84,6 +84,7 @@ Reading the error register clears it. “Last Command Failed” is also cleared 
 #include "main_interface.h"
 #include "target_family.h"
 #include "target_board.h"
+#include "cortex_m.h"
 #include "rtx_os.h"
 
 #include "stm32f1xx.h"
@@ -129,7 +130,10 @@ typedef enum {
 } steami_task;
 
 
-static steami_task current_task = TASK_NONE;
+// Shared with the I2C interrupt, which only starts a task when none is running:
+// from there until process_task() sets TASK_NONE, the task owns the task_rx_*
+// variables, buffer_filename and buffer_sector. TASK_NONE must be set last.
+static volatile steami_task current_task = TASK_NONE;
 static char buffer_filename[STEAMI_FLASH_NAME_SIZE] = {'\0'};
 static uint8_t buffer_sector[STEAMI_FLASH_SECTOR] = {0};
 static uint8_t task_rx[STEAMI_I2C_RX_BUFFER_SIZE] = {'\0'};
@@ -306,10 +310,13 @@ void process_task()
     steami_uart_send();
 
 
+    // An I2C command received between the test and the write would be lost.
+    cortex_int_state_t state = cortex_int_get_and_disable();
     if( current_task == TASK_NONE && is_user_delete_file_flash ){
         current_task = TASK_CLEAR_FLASH;
         is_user_delete_file_flash = false;
     }
+    cortex_int_restore(state);
 
     if(current_task != TASK_NONE){
 
@@ -344,7 +351,7 @@ void process_task()
                 }
                 
                 steami_flash_get_filename(buffer_filename);
-                steami_i2c_set_tx_data(buffer_filename, 11);
+                steami_i2c_set_task_data((uint8_t*)buffer_filename, 11);
 
                 steami_uart_write_string("Filename: ");
                 steami_uart_write_data(buffer_filename, 11);
@@ -446,7 +453,7 @@ void process_task()
                 if( task_rx_len == 2 ){
                     uint16_t sector = ((uint16_t)task_rx[0] << 8) | task_rx[1];
                     if( steami_flash_read_sector(sector, buffer_sector) ){
-                        steami_i2c_set_tx_data(buffer_sector, STEAMI_FLASH_SECTOR);
+                        steami_i2c_set_task_data(buffer_sector, STEAMI_FLASH_SECTOR);
                     }
                     else{
                         error_status_set_last_command_fail(&status_error);
@@ -467,7 +474,7 @@ void process_task()
                 if( task_rx_len == 2 ){
                     uint16_t offset = ((uint16_t)task_rx[0] << 8) | task_rx[1];
                     if( steami_config_read(offset, buffer_sector, 256) ){
-                        steami_i2c_set_tx_data(buffer_sector, 256);
+                        steami_i2c_set_task_data(buffer_sector, 256);
                     }
                     else{
                         error_status_set_last_command_fail(&status_error);
