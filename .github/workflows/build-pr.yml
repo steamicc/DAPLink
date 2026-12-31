@@ -1,6 +1,6 @@
 # Compiles the release targets on every pull request.
-# The job name "build" is the required status check of the repository
-# ruleset: do not rename it, and do not add a matrix (it would rename the check).
+# The job "ci-ok" is a required status check of the repository ruleset: do not
+# rename it.
 
 name: Build PR
 
@@ -17,6 +17,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    # The workflows of STeaMi only: the others come from upstream.
+    - name: Lint the workflows (actionlint 1.7.12)
+      run: >-
+        docker run --rm -v "$PWD:/repo:ro" -w /repo
+        rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        -color -shellcheck= -pyflakes=
+        .github/workflows/build-pr.yml .github/workflows/check-commits.yml
+        .github/workflows/generate_release.yml .github/workflows/pr-title.yml
+
   build:
     name: build
     runs-on: ubuntu-22.04
@@ -71,3 +89,18 @@ jobs:
           python tools/progen_compile.py -t make_gcc_arm --clean --parallel "$cible"
           echo "::endgroup::"
         done
+
+  # Green when all the other jobs of the workflow are. Required check: do not rename it.
+  ci-ok:
+    name: ci-ok
+    needs: [lint, build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read the results of the other jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
