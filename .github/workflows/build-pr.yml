@@ -1,5 +1,5 @@
 # Compiles the release targets on every pull request.
-# The job name "compiler" is the required status check of the repository
+# The job name "build" is the required status check of the repository
 # ruleset: do not rename it, and do not add a matrix (it would rename the check).
 
 name: Build PR
@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  compiler:
-    name: compiler
+  build:
+    name: build
     runs-on: ubuntu-22.04
     timeout-minutes: 20
 
