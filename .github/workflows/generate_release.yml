@@ -23,6 +23,9 @@ on:
       - '.gitattributes'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # A release in progress is never cancelled.
 concurrency:
   group: generate-release
@@ -32,6 +35,9 @@ jobs:
   build:
 
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # to create the release and its tag
 
     steps:
     # A manual run from another branch would publish unreviewed firmware as
